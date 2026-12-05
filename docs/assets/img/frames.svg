@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 330" font-family="'Source Sans 3', Carlito, Calibri, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">World (NED) and body coordinate frames</title>
+  <desc id="d">The world frame has axes North, East and Down. The vehicle's body frame has x forward, y to starboard and z down. The pose eta places the body frame in the world frame; body velocities nu are measured along the body axes.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="context-stroke"/>
+    </marker>
+    <style>
+      .w{stroke:#461D7C;stroke-width:2.2;fill:none}
+      .bd{stroke:#ED7D31;stroke-width:2.2;fill:none}
+      .t{font-size:15px;font-weight:700}
+      .s{font-size:13px;fill:#444}
+      .m{font-size:15px;font-style:italic}
+    </style>
+  </defs>
+  <!-- world frame -->
+  <g transform="translate(70,90)">
+    <path class="w" d="M0 0H110" stroke="#461D7C" marker-end="url(#a)"/>
+    <path class="w" d="M0 0L-38 48" stroke="#461D7C" marker-end="url(#a)"/>
+    <path class="w" d="M0 0V110" stroke="#461D7C" marker-end="url(#a)"/>
+    <text class="t" x="116" y="5" fill="#461D7C">N (x)</text>
+    <text class="t" x="-62" y="66" fill="#461D7C">E (y)</text>
+    <text class="t" x="8" y="122" fill="#461D7C">D (z, depth)</text>
+    <text class="s" x="-50" y="-18">World frame (NED)</text>
+  </g>
+  <!-- pose vector -->
+  <path d="M70 90L322 162" stroke="#888" stroke-width="1.6" stroke-dasharray="6 5" fill="none" marker-end="url(#a)"/>
+  <text class="m" x="182" y="112" fill="#555">position (x, y, z)</text>
+
+  <!-- vehicle body -->
+  <g transform="translate(330,170) rotate(12)">
+    <rect x="-70" y="-34" width="140" height="68" rx="12" fill="#E8EEF9" stroke="#4472C4" stroke-width="2"/>
+    <rect x="-58" y="-46" width="20" height="12" rx="3" fill="#4472C4"/>
+    <rect x="38" y="-46" width="20" height="12" rx="3" fill="#4472C4"/>
+    <rect x="-58" y="34" width="20" height="12" rx="3" fill="#4472C4"/>
+    <rect x="38" y="34" width="20" height="12" rx="3" fill="#4472C4"/>
+    <circle cx="62" cy="0" r="6" fill="#461D7C"/>
+    <path class="bd" d="M0 0H130" stroke="#ED7D31" marker-end="url(#a)"/>
+    <path class="bd" d="M0 0L-40 50" stroke="#ED7D31" marker-end="url(#a)"/>
+    <path class="bd" d="M0 0V82" stroke="#ED7D31" marker-end="url(#a)"/>
+    <text class="t" x="136" y="5" fill="#ED7D31">x<tspan baseline-shift="sub" font-size="70%">b</tspan></text>
+    <text class="t" x="-70" y="66" fill="#ED7D31">y<tspan baseline-shift="sub" font-size="70%">b</tspan></text>
+    <text class="t" x="8" y="96" fill="#ED7D31">z<tspan baseline-shift="sub" font-size="70%">b</tspan></text>
+  </g>
+  <text class="s" x="300" y="70">Body frame: x forward (surge u, roll p),</text>
+  <text class="s" x="300" y="88">y starboard (sway v, pitch q),</text>
+  <text class="s" x="300" y="106">z down (heave w, yaw r)</text>
+  <text class="s" x="20" y="300">Attitude: roll φ, pitch θ, yaw ψ (ZYX Euler angles) rotate the world frame onto the body frame.</text>
+  <text class="s" x="20" y="320">Camera (dot) at the bow · 4 of 8 thrusters drawn · arm omitted (vehicle-only model)</text>
+</svg>

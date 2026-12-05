@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" font-family="'Source Sans 3', Carlito, Calibri, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Closed-loop block diagram: backstepping controller and vehicle model</title>
+  <desc id="d">The reference feeds Step 0 (virtual velocity alpha), which feeds Step 1 (control law tau). Tau goes through thruster allocation and saturation into the vehicle dynamics, producing body velocity nu; the kinematics integrate nu into the pose eta. Eta and nu are fed back to both steps.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#333"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#4472C4;stroke-width:2;rx:8}
+      .pl{fill:#fff;stroke:#461D7C;stroke-width:2}
+      .h{font-size:15px;font-weight:700;fill:#222}
+      .m{font-size:14px;fill:#222;font-style:italic}
+      .s{font-size:13px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.8;fill:none}
+      .grp{fill:none;stroke-width:1.5;stroke-dasharray:6 5}
+      .gl{font-size:13px;font-weight:700}
+      .halo{paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
+    </style>
+  </defs>
+
+  <!-- group frames -->
+  <rect class="grp" x="196" y="22" width="600" height="138" rx="10" stroke="#4472C4"/>
+  <text class="gl" x="206" y="40" fill="#4472C4">Backstepping controller (designed from V)</text>
+  <rect class="grp" x="360" y="222" width="590" height="112" rx="10" stroke="#461D7C"/>
+  <text class="gl" x="370" y="326" fill="#461D7C">Vehicle model / plant (simulator)</text>
+
+  <!-- reference -->
+  <rect class="box" x="16" y="58" width="124" height="88" rx="8"/>
+  <text class="h" x="78" y="84" text-anchor="middle">Reference</text>
+  <text class="m" x="78" y="106" text-anchor="middle">η<tspan baseline-shift="sub" font-size="70%">d</tspan>(t)</text>
+  <text class="s" x="78" y="128" text-anchor="middle">desired pose</text>
+
+  <!-- step 0 -->
+  <rect class="box" x="210" y="50" width="250" height="100" rx="8"/>
+  <text class="h" x="335" y="74" text-anchor="middle">Step 0: virtual velocity</text>
+  <text class="m" x="335" y="98" text-anchor="middle">z₁ = η − η<tspan baseline-shift="sub" font-size="70%">d</tspan></text>
+  <text class="m" x="335" y="122" text-anchor="middle">α = J⁻¹(η)(η̇<tspan baseline-shift="sub" font-size="70%">d</tspan> − Λ z₁)</text>
+  <text class="s" x="335" y="142" text-anchor="middle">ν treated as the input</text>
+
+  <!-- step 1 -->
+  <rect class="box" x="490" y="50" width="292" height="100" rx="8"/>
+  <text class="h" x="636" y="74" text-anchor="middle">Step 1: control law</text>
+  <text class="m" x="636" y="98" text-anchor="middle">z₂ = ν − α</text>
+  <text class="m" x="636" y="120" text-anchor="middle" font-size="13">τ = Mα̇ + Cα + Dα + g − JᵀK<tspan baseline-shift="sub" font-size="70%">p</tspan> z₁ − K<tspan baseline-shift="sub" font-size="70%">d</tspan> z₂</text>
+  <text class="s" x="636" y="142" text-anchor="middle">real input τ (forces, moments)</text>
+
+  <!-- allocation -->
+  <rect class="box" x="812" y="58" width="132" height="88" rx="8"/>
+  <text class="h" x="878" y="82" text-anchor="middle">Allocation</text>
+  <text class="m" x="878" y="104" text-anchor="middle">u = sat(T<tspan baseline-shift="sub" font-size="70%">a</tspan>⁺ τ)</text>
+  <text class="s" x="878" y="126" text-anchor="middle">8 thrusters</text>
+
+  <!-- plant -->
+  <rect class="pl" x="700" y="236" width="240" height="76" rx="8"/>
+  <text class="h" x="820" y="262" text-anchor="middle">Dynamics</text>
+  <text class="m" x="820" y="288" text-anchor="middle" font-size="13">Mν̇ + C(ν)ν + D(ν)ν + g(η) = T<tspan baseline-shift="sub" font-size="70%">a</tspan> u</text>
+
+  <rect class="pl" x="420" y="236" width="200" height="76" rx="8"/>
+  <text class="h" x="520" y="262" text-anchor="middle">Kinematics</text>
+  <text class="m" x="520" y="288" text-anchor="middle">η̇ = J(η) ν</text>
+
+  <!-- forward arrows -->
+  <path class="ln" d="M140 102H208" marker-end="url(#a)"/>
+  <text class="m halo" x="174" y="92" text-anchor="middle" font-size="11">η<tspan baseline-shift="sub" font-size="70%">d</tspan>, η̇<tspan baseline-shift="sub" font-size="70%">d</tspan>, η̈<tspan baseline-shift="sub" font-size="70%">d</tspan></text>
+  <path class="ln" d="M460 100H488" marker-end="url(#a)"/>
+  <text class="m halo" x="474" y="92" text-anchor="middle" font-size="12">α, α̇</text>
+  <path class="ln" d="M782 102H810" marker-end="url(#a)"/>
+  <text class="m halo" x="797" y="94" text-anchor="middle" font-size="15">τ</text>
+  <path class="ln" d="M878 146V234" marker-end="url(#a)"/>
+  <text class="m" x="888" y="196">u</text>
+  <path class="ln" d="M700 274H622" marker-end="url(#a)"/>
+  <text class="m" x="680" y="268">ν</text>
+
+  <!-- feedback: eta bus and nu tap -->
+  <path class="ln" d="M420 274H390V196H270V152" marker-end="url(#a)"/>
+  <path class="ln" d="M390 196H540V152" marker-end="url(#a)"/>
+  <text class="m" x="398" y="268">η</text>
+  <text class="s" x="300" y="190">η (measured)</text>
+  <path class="ln" d="M660 274V152" marker-end="url(#a)"/>
+  <text class="s" x="666" y="200">ν (measured)</text>
+
+  <!-- legend -->
+  <text class="s" x="16" y="362">η = [x, y, z, φ, θ, ψ]ᵀ pose (NED) · ν = [u, v, w, p, q, r]ᵀ body velocity · z₁, z₂ = pose and velocity errors · α = virtual (desired) velocity</text>
+  <text class="s" x="16" y="384">Λ, K<tspan baseline-shift="sub" font-size="70%">p</tspan>, K<tspan baseline-shift="sub" font-size="70%">d</tspan> = diagonal positive gains · M, C, D, g = inertia, Coriolis, drag, weight/buoyancy · T<tspan baseline-shift="sub" font-size="70%">a</tspan> = 6×8 thruster matrix · sat = per-thruster limits [−39.9, 49.8] N</text>
+</svg>

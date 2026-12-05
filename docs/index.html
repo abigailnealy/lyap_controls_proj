@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lyapunov Backstepping Control of an Underwater Vehicle</title>
+<meta name="description" content="ME 7673 final project: a Lyapunov backstepping controller for 6-DOF pose tracking of a BlueROV2 Heavy underwater vehicle, compared against a PD controller in a ROS 2 simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&family=Roboto+Slab:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false});"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+
+<nav class="sidebar" aria-label="Contents">
+  <a class="site-title" href="#top">Backstepping Control of an Underwater Vehicle</a>
+  <p class="caption">Contents</p>
+  <ul>
+    <li><a class="nl" href="#overview">Overview and motivation</a></li>
+    <li><a class="nl" href="#model">Vehicle model</a></li>
+    <li><a class="nl" href="#controller">Controller design</a></li>
+    <li><a class="nl" href="#gains">Gain selection</a></li>
+    <li><a class="nl" href="#setup">Comparison setup</a></li>
+    <li><a class="nl" href="#results">Results</a></li>
+    <li><a class="nl" href="#trials">Repeated trials</a></li>
+    <li><a class="nl" href="#conclusions">Conclusions</a></li>
+    <li><a class="nl" href="#code">Installation and usage</a></li>
+    <li><a class="nl" href="#refs">References</a></li>
+  </ul>
+  <p class="caption">Project links</p>
+  <ul>
+    <li><a href="https://github.com/abigailnealy/lyap_controls_proj">GitHub: lyap_controls_proj</a></li>
+    <li><a href="https://github.com/Llong112/uvms-simulator_coral/tree/lance/blueboat">GitHub: simulator (lance/blueboat)</a></li>
+    <li><a href="https://edxmorgan.github.io/uvms-simulator/">UVMS simulator docs</a></li>
+  </ul>
+</nav>
+
+<div class="content">
+<header id="top">
+  <h1>Lyapunov Backstepping Control of an Underwater Vehicle</h1>
+  <p class="byline">Abigail Nealy · ME 7673 Advanced Mechanical System Control · Dr. Corina Barbalata · Louisiana State University · Fall 2026</p>
+  <figure class="fig">
+    <img src="assets/media/anim_S7_helix.gif" alt="Animation: two simulated underwater vehicles follow a helical path. The backstepping vehicle (blue) stays on the dashed reference; the PD vehicle (red) lags behind it. Side panels show position error, attitude error and the eight thruster forces over time.">
+    <figcaption>Realistic test: sensor noise and 30% model error, no retuning. Blue = backstepping, red = PD (as provided), dashed = reference. Played at 5× speed, one 63 s turn.</figcaption>
+  </figure>
+  <p>This project designs a Lyapunov-based backstepping controller for 6-DOF pose tracking of a BlueROV2 Heavy underwater vehicle, implements it in a ROS 2 underwater vehicle–manipulator simulator, and compares it against the simulator's existing PD controller.</p>
+  <p><b>Summary:</b> the model-based design pays off when the model is right. It still tracks position 4.5× better when the model is 30% wrong, at the cost of noisier thrust and weaker attitude.</p>
+  <ul>
+    <li>0% step overshoot on every axis, even with 30% model error.</li>
+    <li>About 4.5× better position tracking than the PD under sensor noise and model error, at the same thrust energy; better in 20/20 repeated trials.</li>
+    <li>About 2× more thrust jitter, because the model terms use the noisy velocity.</li>
+  </ul>
+  <p>Source code: <a href="https://github.com/abigailnealy/lyap_controls_proj">github.com/abigailnealy/lyap_controls_proj</a> · Slides: <span class="todo">TODO</span></p>
+</header>
+
+<main>
+
+<!-- ============ 1. OVERVIEW ============ -->
+<section id="overview">
+<div class="wrap-text">
+  <h2>Overview and motivation</h2>
+  <p class="lede">Underwater inspection and manipulation robots must hold a pose precisely near structures and in currents. This project designs a controller for that job with a stability proof, and tests whether the proof's promises survive realistic conditions.</p>
+
+  <h3>Acronyms used on this page</h3>
+  <dl class="gloss">
+    <dt>AUV / ROV</dt><dd>Autonomous underwater vehicle / remotely operated vehicle. The vehicle here is a BlueROV2 Heavy, run as an AUV (no pilot in the loop).</dd>
+    <dt>UVMS</dt><dd>Underwater vehicle–manipulator system: a vehicle carrying a robot arm. The simulator models one; this project controls the vehicle only.</dd>
+    <dt>DOF</dt><dd>Degrees of freedom. A free-floating vehicle has 6: three translations and three rotations.</dd>
+    <dt>NED</dt><dd>North–east–down: the world frame. z points down, so z is depth.</dd>
+    <dt>PD / PID</dt><dd>Proportional–derivative / proportional–integral–derivative feedback. The simulator's "PID" has zero integral gain, so it is a PD.</dd>
+    <dt>ROS 2</dt><dd>Robot Operating System 2, the middleware the simulator is built on.</dd>
+    <dt>CG / CB</dt><dd>Center of gravity / center of buoyancy.</dd>
+    <dt>RMS</dt><dd>Root-mean-square, an average error size over a run.</dd>
+    <dt>BS, PD, PD-BW</dt><dd>The three controllers compared: backstepping, PD (as provided), PD (bandwidth-matched).</dd>
+  </dl>
+
+  <h3>Why this is hard</h3>
+  <div class="cards">
+    <div class="card"><h4>Nonlinear</h4>Rotating frames (sines and cosines), quadratic drag and velocity-dependent Coriolis forces.</div>
+    <div class="card"><h4>Coupled</h4>Motion on one axis creates forces on others (surge–pitch, sway–roll) through added mass and the CG offset.</div>
+    <div class="card"><h4>Uncertain</h4>Added mass and drag are hard to identify, and currents push the vehicle.</div>
+  </div>
+  <p>A linear controller tuned at one operating point has no guarantee once the vehicle moves away from it. <b>Goal:</b> a Lyapunov backstepping controller with a proven stability guarantee, compared against the simulator's existing PD controller.</p>
+
+  <p class="todo"><b>TODO:</b> one or two sentences connecting this final project to the midterm proposal: what was proposed, and what changed.</p>
+
+  <div class="callout">
+    <h4>Simplifying assumptions</h4>
+    <ul>
+      <li>Rigid body; vehicle only (the arm is not modeled).</li>
+      <li>Deeply submerged (below 3 m), so buoyancy and added mass are constant.</li>
+      <li>Thruster dynamics neglected: thrust is commanded directly.</li>
+      <li>Euler angles: valid for pitch below ±90°.</li>
+      <li>Full state measured; the controller uses the nominal model.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<!-- ============ 2. MODEL ============ -->
+<section id="model">
+<div class="wrap-text">
+  <h2>Vehicle model</h2>
+  <p class="lede">The standard 6-DOF marine-vehicle model (Fossen [1]): 12 states, 6 thrust inputs, and the full pose as the output.</p>
+
+  <div class="grid2 frames">
+    <figure class="fig">
+      <img src="assets/img/frames.svg" alt="Diagram of the world NED frame (north, east, down) and the vehicle body frame (x forward, y starboard, z down), with the position vector from the world origin to the vehicle.">
+      <figcaption><span class="figlabel">Figure A.</span> Coordinate frames. The pose \(\eta\) is measured in the world (NED) frame; velocities \(\nu\) are measured along the body axes.</figcaption>
+    </figure>
+    <div>
+      <h4>Equations of motion</h4>
+      <div class="eq key">\[\dot\eta = J(\eta)\,\nu, \qquad M\dot\nu + C(\nu)\nu + D(\nu)\nu + g(\eta) = \tau, \qquad \tau = T_a u\]</div>
+      <p class="eq-note">The first equation is kinematics (how velocity moves the pose); the second is Newton–Euler dynamics (how forces change velocity).</p>
+      <h4>Control-affine form</h4>
+      <div class="eq">\[\dot x = \begin{bmatrix} J(\eta)\nu \\ -M^{-1}\big(C(\nu)\nu + D(\nu)\nu + g(\eta)\big)\end{bmatrix} + \begin{bmatrix} 0_{6\times 6} \\ M^{-1}\end{bmatrix}\tau, \qquad y = \eta\]</div>
+    </div>
+  </div>
+
+  <h3>States</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Symbol</th><th>Meaning</th><th>Frame</th><th>Units</th></tr></thead>
+    <tbody>
+      <tr><td>\(x, y, z\)</td><td>position north, east, down (depth)</td><td>World (NED)</td><td>m</td></tr>
+      <tr><td>\(\phi, \theta, \psi\)</td><td>roll, pitch, yaw (ZYX Euler angles)</td><td>body relative to world</td><td>rad</td></tr>
+      <tr><td>\(u, v, w\)</td><td>surge, sway, heave speed</td><td>Body</td><td>m/s</td></tr>
+      <tr><td>\(p, q, r\)</td><td>roll, pitch, yaw rate</td><td>Body</td><td>rad/s</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Symbols</h3>
+  <dl class="gloss">
+    <dt>\(\eta,\ \nu\)</dt><dd>\(\eta = [x, y, z, \phi, \theta, \psi]^\top\) (pose) and \(\nu = [u, v, w, p, q, r]^\top\) (body velocity).</dd>
+    <dt>\(J(\eta)\)</dt><dd>\(\mathrm{diag}(R(\Theta), T(\Theta))\): \(R\) rotates body to world; \(T\) maps body rates to Euler-angle rates. \(T\) contains \(\tan\theta\) and \(1/\cos\theta\), so it is singular at \(\theta = \pm 90°\).</dd>
+    <dt>\(M\)</dt><dd>\(M_{RB} + M_A\): rigid-body plus added-mass inertia; constant, symmetric, positive definite.</dd>
+    <dt>\(C(\nu)\)</dt><dd>Coriolis/centripetal matrix (rigid body plus added mass); skew-symmetric.</dd>
+    <dt>\(D(\nu)\)</dt><dd>Linear plus quadratic hydrodynamic damping (drag); positive definite.</dd>
+    <dt>\(g(\eta)\)</dt><dd>Restoring forces and moments from weight \(W\) and buoyancy \(B\).</dd>
+    <dt>\(\tau\)</dt><dd>\([X, Y, Z, K, M, N]^\top\): body-frame forces and moments. Here \(M\) in \(\tau\) is the pitch moment, not the inertia matrix.</dd>
+    <dt>\(u \in \mathbb{R}^8,\ T_a\)</dt><dd>The 8 thruster forces and the \(6\times 8\) thruster allocation matrix.</dd>
+  </dl>
+
+  <div class="grid2">
+    <div class="callout blue">
+      <h4>Sources of nonlinearity</h4>
+      <ol>
+        <li>Trig terms in \(J(\eta)\).</li>
+        <li>Velocity products in \(C(\nu)\nu\).</li>
+        <li>Quadratic drag in \(D(\nu)\nu\).</li>
+        <li>Trig terms in \(g(\eta)\).</li>
+        <li>Thruster saturation (on the input).</li>
+      </ol>
+      <p>\(M\) is constant and \(\tau\) enters linearly, which is why the model is control-affine.</p>
+    </div>
+    <div class="callout purple">
+      <h4>Structural properties the proof uses</h4>
+      <ul>
+        <li><b>P1:</b> \(M\) is symmetric, positive definite and constant.</li>
+        <li><b>P2:</b> \(C(\nu)\) is skew-symmetric, so Coriolis forces do no work.</li>
+        <li><b>P3:</b> \(D(\nu)\) is positive definite, so drag always dissipates energy.</li>
+      </ul>
+      <p>Each output has relative degree 2, so the total is 12, equal to the state dimension: there are no zero dynamics.</p>
+    </div>
+  </div>
+
+  <h3>Simulator parameters (Dory vehicle profile)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Weight \(W\); mass \(m = W/g\)</td><td>105.0 N; 10.70 kg</td></tr>
+      <tr><td>Buoyancy \(B\) (deeper than 3 m)</td><td>97.83 N → net weight 7.17 N (sinks without thrust)</td></tr>
+      <tr><td>Inertia \(M_{11}, M_{22}, M_{33}\) (surge, sway, heave)</td><td>37.20, 22.18, 66.17 kg</td></tr>
+      <tr><td>Inertia \(M_{44}, M_{55}, M_{66}\) (roll, pitch, yaw)</td><td>1.396, 0.498, 2.531 kg·m²</td></tr>
+      <tr><td>Coupling \(M_{15}\) (surge–pitch), \(M_{24}\) (sway–roll)</td><td>3.389, 0.641 kg·m</td></tr>
+      <tr><td>Linear drag, surge / sway / heave</td><td>73.6, 33.6, 89.4 N·s/m</td></tr>
+      <tr><td>Linear drag, roll / pitch / yaw</td><td>2.99, 1.58, 3.40 N·m·s/rad</td></tr>
+      <tr><td>Thrust per thruster (8 total)</td><td>−39.9 to +49.8 N</td></tr>
+    </tbody>
+  </table></div>
+  <p>Added mass dominates: surge inertia is about 3.5× and heave about 6× the rigid mass. Four horizontal thrusters angled at 45° handle surge, sway and yaw; four vertical ones handle heave, roll and pitch. With 8 thrusters for 6 DOF, the vehicle is over-actuated.</p>
+
+  <h3>Open-loop behavior, and why it matters here</h3>
+  <p>Before designing a controller, we check what the vehicle does with no control at all (\(\tau = 0\)). This answers two questions: <b>is control actually needed</b>, and <b>which physical effects should the controller keep rather than fight</b>.</p>
+  <ul>
+    <li><b>Heavy (\(W &gt; B\)):</b> no equilibrium exists, because resting would need \((W - B)\cos\theta\cos\phi = 0\). The vehicle sinks at about 7.4 cm/s, where \(98.6w^2 + 89.4w = 7.17\).</li>
+    <li><b>Neutrally buoyant:</b> infinitely many equilibria, none of them asymptotically stable.</li>
+    <li><b>Energy:</b> \(E = \tfrac12\nu^\top M\nu + U(\eta)\) can only decrease (drag dissipates it), but nothing pulls the vehicle toward a target.</li>
+  </ul>
+  <div class="callout">
+    <h4>What we take from it</h4>
+    <p>(1) Without feedback the vehicle drifts, so a controller is required. (2) The net weight must be cancelled, which becomes the \(g(\eta)\) term in the control law. (3) The vehicle's own energy already decreases because drag dissipates it, so the Lyapunov function below is built from that energy: drag then helps the proof instead of being cancelled.</p>
+  </div>
+</div>
+</section>
+
+<!-- ============ 3. CONTROLLER ============ -->
+<section id="controller">
+<div class="wrap-text">
+  <h2>Controller design: backstepping</h2>
+  <p class="lede">The controller is a backstepping controller. Backstepping designs a controller for a chain of subsystems one link at a time, building a Lyapunov function as it goes [2, 4]. Here the chain has two links, so there are two steps.</p>
+
+  <figure class="fig">
+    <img src="assets/img/cascade.svg" alt="Cascade diagram: thrust tau enters the velocity dynamics, producing body velocity nu; nu enters the kinematics, producing the pose eta. Step 1 designs tau for the velocity subsystem; Step 0 picks a virtual velocity for the kinematic subsystem.">
+    <figcaption><span class="figlabel">Figure B.</span> The model is a cascade (strict-feedback form): \(\tau \to \nu \to \eta\). Thrust only reaches the pose through velocity, so we first decide what velocity we want (Step 0), then which thrust produces it (Step 1).</figcaption>
+  </figure>
+
+  <h3>Step 0: Choose a virtual velocity</h3>
+  <p>Pretend the velocity \(\nu\) could be set directly. Define the pose error \(z_1\), choose the velocity \(\alpha\) that would shrink it, and call the gap between actual and desired velocity \(z_2\):</p>
+  <div class="eq key">\[z_1 = \eta - \eta_d(t), \qquad \alpha = J^{-1}(\eta)\big(\dot\eta_d - \Lambda z_1\big), \qquad z_2 = \nu - \alpha\]</div>
+  <div class="eq">\[\dot z_1 = -\Lambda z_1 + J z_2, \qquad V_0 = \tfrac12 z_1^\top K_p z_1 \;\Rightarrow\; \dot V_0 = -z_1^\top K_p\Lambda z_1 + z_1^\top K_p J z_2\]</div>
+  <p>If \(z_2 = 0\), \(V_0\) decreases and the pose converges. But the cross term \(z_1^\top K_p J z_2\) has no sign, so Step 1 must cancel it.</p>
+  <p class="eq-note">\(\eta_d(t)\): desired pose trajectory. \(\Lambda, K_p\): diagonal, positive gain matrices. \(\alpha\): virtual (desired) velocity. \(z_1, z_2\): pose error and velocity error.</p>
+
+  <h3>Step 1: Lyapunov function and the real control law</h3>
+  <p>Now use the real input \(\tau\) to drive \(z_2\) to zero. Extend the Lyapunov function with the kinetic energy of the velocity error:</p>
+  <div class="eq key">\[V = \tfrac12 z_1^\top K_p z_1 + \tfrac12 z_2^\top M z_2\]</div>
+  <ul>
+    <li>The first term is the energy of a virtual spring on the pose error.</li>
+    <li>The second is the kinetic energy of the velocity error, weighted by the vehicle's inertia \(M\).</li>
+    <li>Weighting by \(M\) means differentiating gives \(M\dot z_2\), which is exactly the vehicle dynamics. Coriolis then cancels (P2) and drag stays as damping (P3).</li>
+    <li>The textbook choice \(\tfrac12 z_2^\top z_2\) would force cancelling every nonlinearity, including helpful drag.</li>
+  </ul>
+  <p>Choosing \(\tau\) to make \(\dot V\) negative gives the control law:</p>
+  <div class="eq key">\[\tau = M\dot\alpha + C(\nu)\alpha + D(\nu)\alpha + g(\eta) - J^\top(\eta) K_p z_1 - K_d z_2\]</div>
+  <div class="tbl"><table>
+    <thead><tr><th>Term</th><th>Job</th></tr></thead>
+    <tbody>
+      <tr><td>\(M\dot\alpha + C\alpha + D\alpha + g\)</td><td>Feed-forward: supplies the force the trajectory needs</td></tr>
+      <tr><td>\(-J^\top K_p z_1\)</td><td>Cancels the Step 0 cross term</td></tr>
+      <tr><td>\(-K_d z_2\)</td><td>Adds damping (\(K_d\) diagonal, positive)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="eq key">\[\dot V = -z_1^\top K_p \Lambda z_1 - z_2^\top\big(K_d + D(\nu)\big) z_2 \le 0\]</div>
+  <p><b>Special case:</b> with \(\Lambda = 0\) and a fixed setpoint, the law reduces to a PD with gravity compensation (passivity-based control). That is exactly the structure of the baseline it is compared against.</p>
+
+  <h3>Block diagram: model and controller</h3>
+  <figure class="fig">
+    <img src="assets/img/block_diagram.svg" alt="Closed-loop block diagram. The reference feeds Step 0, which computes the virtual velocity alpha. Step 1 computes tau. Tau passes through thruster allocation and saturation into the vehicle dynamics, which produce velocity nu; the kinematics integrate nu into the pose eta. Pose and velocity are fed back to both steps.">
+    <figcaption><span class="figlabel">Figure C.</span> Closed loop. Blue blocks are the controller (the two backstepping steps); purple blocks are the vehicle model. Every symbol is defined in the legend at the bottom of the figure.</figcaption>
+  </figure>
+
+  <h3>Stability guarantee</h3>
+  <div class="eq key">\[K_1\|z\|^2 \le V \le K_2\|z\|^2,\quad \dot V \le -K_3\|z\|^2 \;\Rightarrow\; \|z(t)\| \le \sqrt{K_2/K_1}\,\|z(0)\|\,e^{-K_3 t/(2K_2)}\]</div>
+  <ul>
+    <li><b>Constants:</b> \(z = [z_1; z_2]\), \(K_1 = \tfrac12\min(\lambda_{\min}(K_p), \lambda_{\min}(M))\), \(K_2 = \tfrac12\max(\lambda_{\max}(K_p), \lambda_{\max}(M))\), \(K_3 = \min(\lambda_{\min}(K_p\Lambda), \lambda_{\min}(K_d))\). Here \(\lambda_{\min}, \lambda_{\max}\) are the smallest and largest eigenvalues.</li>
+    <li><b>Theorem used:</b> exponential stability, Khalil, <i>Nonlinear Systems</i>, Thm 4.10 [2] (course notes Week 7, Thm 3 [9]).</li>
+    <li><b>Hypotheses:</b> positive diagonal gains; thrusters not saturated; reference pitch \(|\theta_d| \le \bar\theta &lt; 90°\).</li>
+    <li><b>Local:</b> \(J^{-1}\) fails at pitch ±90°. Starting with \(V(0) &lt; \tfrac12 k_{p,\theta}(\pi/2 - \bar\theta)^2\) keeps pitch below 90° for all time.</li>
+    <li><b>Drag only helps:</b> it adds to \(K_d\) in \(\dot V\).</li>
+    <li><b>Under model mismatch:</b> the result is uniformly ultimately bounded: errors stay in a bounded set (Khalil Thm 4.18 [2], course notes Week 7, Thm 4).</li>
+  </ul>
+</div>
+</section>
+
+<!-- ============ 4. GAINS ============ -->
+<section id="gains">
+<div class="wrap-text">
+  <h2>Gain selection and verification</h2>
+  <p class="lede">One tuning knob: the closed-loop natural frequency \(\omega_n\).</p>
+  <p>Near zero error, each axis \(i\) behaves like a second-order system:</p>
+  <div class="eq">\[\dot z_1 = -\lambda z_1 + z_2,\qquad m_i \dot z_2 = -k_p z_1 - k_d z_2\]</div>
+  <p>Placing a critically damped double pole at \(-\omega_n\) gives</p>
+  <div class="eq key">\[\lambda = \omega_n/2,\qquad k_d = 1.5\,m_i\omega_n,\qquad k_p = 0.25\,m_i\omega_n^2\]</div>
+  <p>with \(\omega_n = 1\) rad/s on every axis and \(m_i = M_{ii}\). The small roll and pitch inertias give small roll and pitch gains (\(k_p = 0.349, 0.125\)), which matters in the results.</p>
+
+  <div class="tbl"><table>
+    <thead><tr><th>Controller</th><th>Gain</th><th class="num">x</th><th class="num">y</th><th class="num">z</th><th class="num">roll</th><th class="num">pitch</th><th class="num">yaw</th></tr></thead>
+    <tbody>
+      <tr><td class="c-bs"><b>Backstepping</b></td><td>\(K_p\)</td><td class="num">9.301</td><td class="num">5.546</td><td class="num">16.543</td><td class="num">0.349</td><td class="num">0.125</td><td class="num">0.633</td></tr>
+      <tr><td class="c-bs"><b>Backstepping</b></td><td>\(K_d\)</td><td class="num">55.804</td><td class="num">33.274</td><td class="num">99.260</td><td class="num">2.095</td><td class="num">0.747</td><td class="num">3.797</td></tr>
+      <tr><td class="c-bs"><b>Backstepping</b></td><td>\(\Lambda\)</td><td class="num">0.5</td><td class="num">0.5</td><td class="num">0.5</td><td class="num">0.5</td><td class="num">0.5</td><td class="num">0.5</td></tr>
+      <tr><td class="c-pd"><b>PD (as provided)</b></td><td>\(K_p\)</td><td class="num">40</td><td class="num">40</td><td class="num">40</td><td class="num">10</td><td class="num">10</td><td class="num">10</td></tr>
+      <tr><td class="c-pd"><b>PD (as provided)</b></td><td>\(K_d\)</td><td class="num">15</td><td class="num">15</td><td class="num">15</td><td class="num">2</td><td class="num">2</td><td class="num">5</td></tr>
+      <tr><td class="c-pdbw"><b>PD (bandwidth-matched)</b></td><td>\(K_p\)</td><td class="num">40.543</td><td class="num">20.066</td><td class="num">58.540</td><td class="num">1.814</td><td class="num">1.098</td><td class="num">3.087</td></tr>
+      <tr><td class="c-pdbw"><b>PD (bandwidth-matched)</b></td><td>\(K_d\)</td><td class="num">15.101</td><td class="num">10.624</td><td class="num">18.146</td><td class="num">0.852</td><td class="num">0.663</td><td class="num">2.778</td></tr>
+    </tbody>
+    <caption>Gains for all three controllers. Both PDs have integral gain \(K_i = 0\). Units follow the axis: N/m and N·s/m for translation, N·m/rad and N·m·s/rad for rotation.</caption>
+  </table></div>
+
+  <div class="grid2">
+    <figure class="fig">
+      <img src="assets/img/fig6_lyapunov.png" loading="lazy" alt="Two plots of the Lyapunov function V over time on a log scale, decreasing as a straight line, and the measured V-dot lying on the predicted formula.">
+      <figcaption><span class="figlabel">Figure 1.</span> <b>Verification, saturation off:</b> \(V(t)\) decreases monotonically (a straight line on a log scale), and the measured \(\dot V\) lies on the formula above.</figcaption>
+    </figure>
+    <figure class="fig">
+      <img src="assets/img/fig6b_lyapunov_S3_saturated.png" loading="lazy" alt="Lyapunov function V over time for the far initial condition with thruster saturation on; V still decreases throughout.">
+      <figcaption><span class="figlabel">Figure 2.</span> <b>Far initial condition, saturation on:</b> the proof excludes saturation, but \(V\) still decreased throughout this run.</figcaption>
+    </figure>
+  </div>
+</div>
+</section>
+
+<!-- ============ 5. COMPARISON SETUP ============ -->
+<section id="setup">
+<div class="wrap-text">
+  <h2>Simulator and fair-comparison setup</h2>
+  <p class="lede">Same plant, same rate, same thrusters for every controller. Only the control law changes.</p>
+  <p><b>uvms-simulator</b> (E. Morgan [6, 7]) is a ROS 2 stack for an underwater vehicle–manipulator system. The vehicle profile used is <b>Dory</b>: a BlueROV2 Heavy with a Reach Alpha 5 arm. Its pipeline:</p>
+  <ol>
+    <li><b>SimLab:</b> planner and controllers.</li>
+    <li><b>Allocator:</b> \(\tau\) → 8 thrusters, saturated.</li>
+    <li><b>ros2_control:</b> simulated or real hardware.</li>
+    <li><b>CasADi dynamics [8]:</b> vehicle plus arm, 150 Hz.</li>
+  </ol>
+  <p>The backstepping controller was added beside the existing controller, so the same code runs in the live simulator. It controls the vehicle only; the arm is held by its own controller. The controller's model was checked against the simulator's compiled dynamics: \(M\), \(g\), \(C + D\) and \(J\) all agree.</p>
+
+  <h3>The baseline: two PDs</h3>
+  <p>The simulator's "PID" has integral gain 0, so it is a <b>PD with gravity compensation</b> (no model feed-forward). It was compared as a PD in two versions:</p>
+  <ul>
+    <li><b>Backstepping (BS)</b></li>
+    <li><b>PD (as provided)</b>: the colleague's gains</li>
+    <li><b>PD (bandwidth-matched, PD-BW)</b>: gains rescaled per axis so its step rise time matches backstepping's</li>
+  </ul>
+  <p>In every plot, backstepping is blue, PD (as provided) is red and PD-BW is orange.</p>
+
+  <div class="tbl"><table>
+    <thead><tr><th>Test</th><th>Name</th><th>Conditions</th></tr></thead>
+    <tbody>
+      <tr><td>S1</td><td>Single-axis steps</td><td>Exact model, perfect sensors</td></tr>
+      <tr><td>S2</td><td>Combined step (all axes)</td><td>Exact model, perfect sensors</td></tr>
+      <tr><td>S3</td><td>Far initial condition</td><td>Exact model, perfect sensors</td></tr>
+      <tr><td>S4</td><td>Helix tracking</td><td>Exact model, perfect sensors</td></tr>
+      <tr><td>S5</td><td>Ocean current, 0.2 m/s</td><td>Constant disturbance</td></tr>
+      <tr><td>S6</td><td>Model mismatch</td><td>Plant added mass +30%, drag −30%, buoyancy +1%</td></tr>
+      <tr><td>S7</td><td>Realistic</td><td>Mismatch + sensor noise, no retuning</td></tr>
+    </tbody>
+    <caption>S1–S4 are idealized: the controller's model equals the plant and sensing is perfect. S5–S7 remove those idealizations one at a time. Every run starts 5 m deep, below the depth where buoyancy changes.</caption>
+  </table></div>
+
+  <h3>Metric definitions</h3>
+  <dl class="gloss">
+    <dt>Overshoot</dt><dd>Percent beyond the step target.</dd>
+    <dt>Rise time</dt><dd>Time from 10% to 90% of the step.</dd>
+    <dt>Settling time</dt><dd>Time to stay within 2% of the target.</dd>
+    <dt>RMS error</dt><dd>Root-mean-square of the error over the run.</dd>
+    <dt>Thrust energy</dt><dd>\(\int \|u\|^2\,dt\) over the 8 thrusters (N²s).</dd>
+    <dt>Thrust jitter</dt><dd>RMS change in thruster command per 150 Hz step (N).</dd>
+    <dt>Saturation</dt><dd>Fraction of steps where any thruster hits its limit.</dd>
+  </dl>
+</div>
+</section>
+
+<!-- ============ 6. RESULTS ============ -->
+<section id="results">
+<div class="wrap-text">
+  <h2>Results</h2>
+  <p class="lede">First the idealized tests (what the theory promises), then the tests that break the idealizations.</p>
+
+  <h3>S1–S2. Step responses</h3>
+  <ul>
+    <li><b>Steps tested:</b> 1 m in x, y and z; 15° in roll and pitch; 45° in yaw.</li>
+    <li><b>All axes:</b> backstepping has 0% overshoot (rise 3.75–4.06 s, settling 6.82–7.26 s).</li>
+    <li><b>15° roll:</b> backstepping settles in 7.1 s with no overshoot. PD (as provided) is about 3× faster (2.26 s) but overshoots 5.9%. PD-BW is nearly the same curve as backstepping.</li>
+    <li><b>Combined step (all axes at once):</b> the coupled pitch excursion is 16° for backstepping, versus 18° and 35° for the two PDs.</li>
+  </ul>
+  <figure class="fig">
+    <img src="assets/img/fig1_S1_step_responses.png" loading="lazy" alt="Grid of six step-response plots (x, y, z, roll, pitch, yaw) for backstepping, PD as provided, and bandwidth-matched PD.">
+    <figcaption><span class="figlabel">Figure 3.</span> S1 single-axis step responses for all six DOF.</figcaption>
+  </figure>
+  <figure class="fig">
+    <img src="assets/img/fig5_S1_thruster_forces.png" loading="lazy" alt="Thruster forces of the eight thrusters during the step tests, one panel per controller, labelled T1 to T8.">
+    <figcaption><span class="figlabel">Figure 4.</span> Thruster forces T1–T8 during S1. None of the controllers saturate in the single-axis steps.</figcaption>
+  </figure>
+
+  <h3>S3. Far initial condition</h3>
+  <div class="grid2">
+    <div>
+      <ul>
+        <li><b>Start:</b> 3 m away, 40° roll, −30° pitch, 150° yaw.</li>
+        <li><b>Time to 2% of the initial error:</b> 7.3 s backstepping, 10.1 s PD (as provided), 11.4 s PD-BW.</li>
+        <li><b>Cost:</b> more thrust energy (1.66 vs 1.0 ×10⁴ N²s) and brief saturation (2.6% of samples). \(V\) still decreased throughout (Figure 2).</li>
+      </ul>
+      <figure class="fig">
+        <img src="assets/img/fig2_S3_far_ic_error_norm.png" loading="lazy" alt="Pose-error norm over time from a far initial condition; backstepping reaches 2 percent first.">
+        <figcaption><span class="figlabel">Figure 5.</span> S3 pose-error norm versus time.</figcaption>
+      </figure>
+    </div>
+    <figure class="fig">
+      <img src="assets/media/anim_S3_far_ic.gif" loading="lazy" alt="Animation of the far-initial-condition test: the vehicles start tilted and 3 metres away, then rotate and move to the target pose marked by a star.">
+      <figcaption><span class="figlabel">Animation.</span> S3 in the simulator's plant, 1.5× speed. The star is the target pose.</figcaption>
+    </figure>
+  </div>
+
+  <h3>S4. Helix tracking, exact model</h3>
+  <p>Backstepping's position error is about 5×10⁻¹² m: its feed-forward supplies exactly the force the helix needs. The PDs lag by 0.22 m (as provided) and 0.43 m (PD-BW), because they have no feed-forward. This is the "too perfect" case: it shows what an exact model buys, and S5–S7 show what is left once the model is wrong.</p>
+  <figure class="fig">
+    <img src="assets/img/fig3_S4_helix.png" loading="lazy" alt="3-D helical path with the reference and the three controllers, plus position error over time.">
+    <figcaption><span class="figlabel">Figure 6.</span> S4 helix: 3-D path and position error versus time.</figcaption>
+  </figure>
+
+  <h3>S5. Constant 0.2 m/s ocean current</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Metric</th><th class="num bs">Backstepping</th><th class="num pd">PD, provided</th><th class="num pdbw">PD, matched</th></tr></thead>
+    <tbody>
+      <tr><td>Position offset while holding</td><td class="num best">0.20 m</td><td class="num">0.37 m</td><td class="num">0.36 m</td></tr>
+      <tr><td>Helix position error (RMS)</td><td class="num best">0.19 m</td><td class="num">0.44 m</td><td class="num">0.93 m</td></tr>
+      <tr><td>Helix yaw error (RMS)</td><td class="num">14.6°</td><td class="num best">5.9°</td><td class="num">16.7°</td></tr>
+    </tbody>
+  </table></div>
+  <p>No controller removes the offset, because none has integral action. Backstepping holds position better because its drag term adds stiffness. The PD has a larger yaw gain and wins on yaw.</p>
+  <figure class="fig">
+    <img src="assets/img/fig7_S5_current.png" loading="lazy" alt="Helix tracking error and station-holding error under a constant 0.2 metre per second current for the three controllers.">
+    <figcaption><span class="figlabel">Figure 7.</span> S5 helix error and hold error in a 0.2 m/s current.</figcaption>
+  </figure>
+
+  <h3>S6. Model mismatch</h3>
+  <p>The plant's added mass is +30%, drag −30% and buoyancy +1%; the controllers keep the nominal model.</p>
+  <ul>
+    <li>Backstepping keeps 0% overshoot on every axis. PD (as provided) overshoots up to 17.6% (roll).</li>
+    <li><b>Depth offset</b> from the +1% buoyancy error: 8.8 mm backstepping, 24.5 mm PD (as provided), 16.7 mm PD-BW.</li>
+    <li>Errors stay bounded but nonzero, as the uniform-ultimate-boundedness result predicts.</li>
+  </ul>
+  <figure class="fig">
+    <img src="assets/img/fig4_S6_robustness.png" loading="lazy" alt="Per-axis step metrics for each controller with the nominal and mismatched plant.">
+    <figcaption><span class="figlabel">Figure 8.</span> S6 per-axis step metrics, nominal versus mismatched plant.</figcaption>
+  </figure>
+
+  <h3>S7. Realistic: sensor noise + 30% model error, no retuning</h3>
+  <div class="callout blue">
+    <h4>What changed from the idealized tests</h4>
+    <ul>
+      <li><b>Sensor noise</b> (1σ, the same random sequence for every controller): 2 cm position, 0.5° angle, 1 cm/s linear velocity, 0.5°/s angular rate.</li>
+      <li><b>Model mismatch</b> as in S6 (added mass +30%, drag −30%, buoyancy +1%).</li>
+      <li><b>Helix at fixed heading</b>, starting 0.52 m off the reference; errors measured after t = 20 s.</li>
+      <li>Gains unchanged.</li>
+    </ul>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>Metric</th><th class="num bs">Backstepping</th><th class="num pd">PD, provided</th><th class="num pdbw">PD, matched</th></tr></thead>
+    <tbody>
+      <tr><td>Helix position error (RMS)</td><td class="num best">5.2 cm</td><td class="num">23.6 cm</td><td class="num">40.8 cm</td></tr>
+      <tr><td>Helix attitude error (RMS)</td><td class="num">7.7°</td><td class="num best">3.8°</td><td class="num">37.6°</td></tr>
+      <tr><td>Thrust jitter (RMS change per step)</td><td class="num">1.07 N</td><td class="num">0.52 N</td><td class="num best">0.51 N</td></tr>
+      <tr><td>Thrust energy, helix (N²s)</td><td class="num">8.2×10³</td><td class="num">8.2×10³</td><td class="num">11.3×10³</td></tr>
+      <tr><td>Combined step: x overshoot</td><td class="num">0.16%</td><td class="num">2.1%</td><td class="num best">0.11%</td></tr>
+      <tr><td>Combined step: depth offset</td><td class="num best">9.6 mm</td><td class="num">25.6 mm</td><td class="num">17.6 mm</td></tr>
+    </tbody>
+    <caption>Single S7 run (noise seed fixed). Bold = best in the row. The repeated trials below re-run this test 20 times.</caption>
+  </table></div>
+  <p>Backstepping tracks position about 4.5× better at the same energy. It pays twice: <b>2× thrust jitter</b>, because its model terms use the noisy velocity, and <b>worse attitude</b>, because of its small roll and pitch gains.</p>
+  <figure class="fig">
+    <img src="assets/img/fig8_S7_realism.png" loading="lazy" alt="Realistic test: helix position and attitude errors over time and thruster forces T1 to T8 for each controller under sensor noise and model error.">
+    <figcaption><span class="figlabel">Figure 9.</span> S7: tracking errors and thruster forces T1–T8 under noise and model error. The hero animation at the top of the page is this test.</figcaption>
+  </figure>
+</div>
+</section>
+
+<!-- ============ 7. REPEATED TRIALS ============ -->
+<section id="trials">
+<div class="wrap-text">
+  <h2>Repeated trials</h2>
+  <p class="lede">Is S7 a lucky draw? Two studies of 20 trials each. Within a trial, every controller sees the identical plant, noise sequence and initial condition.</p>
+  <div class="grid2">
+    <div class="card"><h4>A. Repeatability</h4>The exact S7 conditions; only the noise sequence changes between trials.</div>
+    <div class="card"><h4>B. Monte Carlo</h4>Each trial draws a new model error (added mass and drag uniformly in ±30%, buoyancy in ±1%), a random direction for the 0.52 m starting offset, and a new noise sequence.</div>
+  </div>
+
+  <figure class="fig">
+    <img src="assets/img/fig9_repeated_trials.png" loading="lazy" alt="Box plots with individual-trial dots for helix position error, helix attitude error (log scale) and thrust jitter across 20 Monte Carlo trials for the three controllers.">
+    <figcaption><span class="figlabel">Figure 10.</span> Monte Carlo (study B), 20 trials. Boxes show the spread; dots are individual trials. Attitude error is on a log scale.</figcaption>
+  </figure>
+
+  <h3>A. Repeatability (20 trials)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Metric</th><th class="num bs">Backstepping</th><th class="num pd">PD, provided</th><th class="num pdbw">PD, matched</th></tr></thead>
+    <tbody>
+      <tr><td>Helix position error, RMS (cm)</td><td class="num best">5.16 ± 0.016</td><td class="num">23.6 ± 0.017</td><td class="num">40.8 ± 0.015</td></tr>
+      <tr><td>Helix attitude error, RMS (°)</td><td class="num">7.71 ± 0.021</td><td class="num best">3.81 ± 0.0028</td><td class="num">37.6 ± 0.011</td></tr>
+      <tr><td>Thrust jitter (N)</td><td class="num">1.07 ± 0.0042</td><td class="num">0.523 ± 0.0024</td><td class="num best">0.507 ± 0.0015</td></tr>
+      <tr><td>Thrust energy, helix (N²s)</td><td class="num">8.19×10³ ± 6.3</td><td class="num best">8.14×10³ ± 1.5</td><td class="num">1.13×10⁴ ± 10</td></tr>
+      <tr><td>Combined step: x overshoot (%)</td><td class="num">0.19 ± 0.06</td><td class="num">1.9 ± 0.11</td><td class="num best">0.184 ± 0.055</td></tr>
+      <tr><td>Combined step: depth offset (mm)</td><td class="num best">9.07 ± 0.87</td><td class="num">24.7 ± 0.81</td><td class="num">17 ± 0.95</td></tr>
+    </tbody>
+    <caption>Mean ± standard deviation. Per trial, the PD / backstepping position-error ratio was 4.56 on average (range 4.53–4.60); backstepping was better in 20/20. Backstepping / PD jitter ratio: 2.05; attitude-error ratio: 2.03.</caption>
+  </table></div>
+
+  <h3>B. Monte Carlo (20 trials)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Metric</th><th class="num bs">Backstepping</th><th class="num pd">PD, provided</th><th class="num pdbw">PD, matched</th></tr></thead>
+    <tbody>
+      <tr><td>Helix position error, RMS (cm)</td><td class="num best">2.51 ± 1.5 [0.646, 5.52]</td><td class="num">31.1 ± 5 [21.9, 38.7]</td><td class="num">46.3 ± 6.4 [33.9, 61.2]</td></tr>
+      <tr><td>Helix attitude error, RMS (°)</td><td class="num best">1.97 ± 1.1 [0.295, 4.35]</td><td class="num">2.49 ± 0.48 [1.89, 3.58]</td><td class="num">25.5 ± 4.8 [19.5, 35]</td></tr>
+      <tr><td>Thrust jitter (N)</td><td class="num">1.07 ± 0.0073</td><td class="num">0.524 ± 0.0022</td><td class="num best">0.495 ± 0.0058</td></tr>
+      <tr><td>Thrust energy, helix (N²s)</td><td class="num">1.39×10⁴ ± 3.2×10³</td><td class="num">1.29×10⁴ ± 2.9×10³</td><td class="num best">1.23×10⁴ ± 2.4×10³</td></tr>
+      <tr><td>Combined step: x overshoot (%)</td><td class="num">0.165 ± 0.053</td><td class="num">0.193 ± 0.13</td><td class="num best">0.139 ± 0.06</td></tr>
+      <tr><td>Combined step: depth offset (mm)</td><td class="num best">4.74 ± 2.6</td><td class="num">13.2 ± 6.7</td><td class="num">9.01 ± 4.7</td></tr>
+    </tbody>
+    <caption>Mean ± standard deviation [min, max]. Per trial, the PD / backstepping position-error ratio was 19.5 on average (range 3.97–48.7); backstepping was better in 20/20. Jitter ratio: 2.04. Attitude-error ratio: 0.83 on average (range 0.11–1.82).</caption>
+  </table></div>
+
+  <div class="callout">
+    <h4>What the repeats show</h4>
+    <ul>
+      <li>The S7 numbers are not a lucky seed: with only the noise changing, every metric varies by well under 1%.</li>
+      <li>Across random model errors, backstepping's position advantage holds in every trial (4× to 49×).</li>
+      <li>The fixed S7 mismatch is close to the worst case for backstepping's attitude: on average across random errors, its attitude error is lower than the PD's.</li>
+      <li>The 2× thrust jitter is consistent in both studies: it comes from the noise, not the model error.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<!-- ============ 8. CONCLUSIONS ============ -->
+<section id="conclusions">
+<div class="wrap-text">
+  <h2>Conclusions and next steps</h2>
+  <div class="cards">
+    <div class="card"><h4>Confirmed</h4><ul>
+      <li>Exponential stability; \(V\) decreases monotonically.</li>
+      <li>0% overshoot, even with 30% model error.</li>
+      <li>Position tracking about 4.5× better than PD in realistic conditions, in 20/20 repeated trials.</li>
+    </ul></div>
+    <div class="card"><h4>Costs and limits</h4><ul>
+      <li>2× thrust jitter under sensor noise.</li>
+      <li>Weaker attitude holding under the S7 mismatch.</li>
+      <li>Steady offsets: neither controller has integral action.</li>
+      <li>The proof excludes saturation.</li>
+    </ul></div>
+    <div class="card"><h4>Next steps</h4><ul>
+      <li>Integral or adaptive backstepping (or a learned model correction) to remove offsets.</li>
+      <li>Higher roll and pitch bandwidth.</li>
+      <li>A velocity filter or observer.</li>
+    </ul></div>
+  </div>
+  <p><b>Takeaway:</b> The model-based design pays off when the model is right. It still tracks position 4.5× better when the model is 30% wrong, at the cost of noisier thrust and weaker attitude.</p>
+</div>
+</section>
+
+<!-- ============ 9. CODE ============ -->
+<section id="code">
+<div class="wrap-text">
+  <h2>Code, installation and usage</h2>
+  <p class="lede">Every figure and table on this page can be regenerated with the commands below. Tested on Ubuntu 24.04 with ROS 2 Jazzy (under WSL 2).</p>
+
+  <h3>Repository layout</h3>
+<pre><code>lyap_controls_proj/
+├── controllers/backstepping.py   <span class="c"># the controller (SimLab plug-in + standalone model and law)</span>
+├── src/simplant.py               <span class="c"># closed-loop harness around the simulator's compiled plant</span>
+├── src/metrics.py, plotmode.py   <span class="c"># step/error metrics, titled vs untitled figures</span>
+├── scripts/                      <span class="c"># checks, comparison, repeated trials, animations, plug-in installer</span>
+├── results/                      <span class="c"># all figures (PNG + PDF), GIFs and tables</span>
+└── docs/                         <span class="c"># this website</span></code></pre>
+
+  <h3>Setup</h3>
+  <ol class="setup">
+    <li class="ext">
+      <b>Set up <code>blueboat_ws</code> from the simulator's GitHub:</b>
+      follow every step of the
+      <a href="https://github.com/Llong112/uvms-simulator_coral/blob/lance/blueboat/README.md">uvms-simulator_coral README (branch <code>lance/blueboat</code>)</a>.
+      It installs ROS 2 Jazzy and CasADi, creates the Python environment <code>~/.venvs/blueboat</code>, clones <code>uvms-simulator</code> and <code>uvms-simlab</code> into <code>~/blueboat_ws/src</code>, and builds the workspace. Confirm the simulator launches before continuing.
+    </li>
+    <li>
+      <b>Clone this repository inside the workspace</b> (the scripts look for the compiled plant in <code>~/blueboat_ws/install</code>; set <code>BLUEBOAT_WS</code> if your workspace lives elsewhere):
+<pre><code>cd ~/blueboat_ws
+git clone https://github.com/abigailnealy/lyap_controls_proj.git
+cd lyap_controls_proj</code></pre>
+    </li>
+    <li>
+      <b>Activate the workspace environment and install the Python requirements:</b>
+<pre><code>source /opt/ros/jazzy/setup.bash
+source ~/.venvs/blueboat/bin/activate
+pip install -r requirements.txt</code></pre>
+    </li>
+    <li>
+      <b>Check the model against the simulator, and the controller against the theory:</b>
+<pre><code>python3 scripts/check_plant.py      <span class="c"># M, g, C+D, J and current vs the compiled plant -> "ALL CHECKS PASSED"</span>
+python3 scripts/sanity_checks.py    <span class="c"># V decreases, exact feed-forward, 0% overshoot -> "ALL SANITY CHECKS PASSED"</span></code></pre>
+    </li>
+    <li>
+      <b>Regenerate every figure and table</b> (written to <code>results/</code>):
+<pre><code>python3 scripts/run_comparison.py        <span class="c"># S1-S7: fig1-fig8, metrics_table, gains_table</span>
+python3 scripts/run_repeated_trials.py   <span class="c"># 20 + 20 trials: fig9, repeated_trials.csv/.md</span>
+python3 scripts/make_animation.py        <span class="c"># anim_S7_helix.gif, anim_S3_far_ic.gif</span></code></pre>
+      Run <code>run_comparison.py</code> first: the repeated trials read the PD-BW gains from <code>results/gains_table.md</code>. For the untitled versions used on this site (written to <code>results/no_titles/</code>):
+<pre><code>NO_TITLES=1 python3 scripts/run_comparison.py
+NO_TITLES=1 python3 scripts/make_animation.py</code></pre>
+    </li>
+    <li>
+      <b>Optional: run backstepping in the live simulator.</b> This copies the controller into SimLab, registers it (one import and one list entry in <code>simlab/controllers/__init__.py</code>) and rebuilds SimLab:
+<pre><code>bash scripts/install_plugin.sh
+cd ~/blueboat_ws && source install/setup.bash
+ros2 launch ros2_control_blue_reach_5 robot_system_multi_interface.launch.py \
+  task:=interactive sim_robot_count:=2 sim_robot_types:=dory,blueboat \
+  use_vehicle_hardware:=false use_manipulator_hardware:=false</code></pre>
+      In the SimLab controller menu, choose <b>Backstepping</b> for the Dory vehicle (the PD is listed as <b>PID</b>).
+    </li>
+  </ol>
+</div>
+</section>
+
+<!-- ============ 10. REFERENCES ============ -->
+<section id="refs">
+<div class="wrap-text">
+  <h2>References</h2>
+  <ol class="refs">
+    <li>T. I. Fossen, <i>Handbook of Marine Craft Hydrodynamics and Motion Control</i>, 2nd ed. Wiley, 2021.</li>
+    <li>H. K. Khalil, <i>Nonlinear Systems</i>, 3rd ed. Prentice Hall, 2002.</li>
+    <li>M. von Benzon et al., "An open-source benchmark simulator: Control of a BlueROV2 underwater robot," <i>J. Mar. Sci. Eng.</i>, 10(12):1898, 2022.</li>
+    <li>M. Krstić, I. Kanellakopoulos, P. Kokotović, <i>Nonlinear and Adaptive Control Design</i>. Wiley, 1995.</li>
+    <li>J.-J. E. Slotine, W. Li, <i>Applied Nonlinear Control</i>. Prentice Hall, 1991.</li>
+    <li>E. Morgan, uvms-simulator. <a href="https://edxmorgan.github.io/uvms-simulator">edxmorgan.github.io/uvms-simulator</a>; fork used: <a href="https://github.com/Llong112/uvms-simulator_coral/tree/lance/blueboat">github.com/Llong112/uvms-simulator_coral</a> (branch <code>lance/blueboat</code>).</li>
+    <li>E. Morgan, uvms-simlab. <a href="https://github.com/edxmorgan/uvms-simlab">github.com/edxmorgan/uvms-simlab</a>.</li>
+    <li>J. A. E. Andersson, J. Gillis, G. Horn, J. B. Rawlings, M. Diehl, "CasADi: A software framework for nonlinear optimization and optimal control," <i>Math. Prog. Comp.</i>, 11:1–36, 2019.</li>
+    <li>C. Barbalata, ME 7673 course notes, Weeks 7, 10, 11, 12. Louisiana State University, 2026.</li>
+  </ol>
+  <p class="eq-note">The simulator, its vehicle model and the PD baseline are the work of their authors [6, 7]; this project adds the backstepping controller and the comparison.</p>
+</div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Abigail Nealy · ME 7673, Louisiana State University · Fall 2026</span>
+    <span><a href="https://github.com/abigailnealy/lyap_controls_proj">github.com/abigailnealy/lyap_controls_proj</a></span>
+  </div>
+</footer>
+</div>
+
+<script>
+// highlight the nav link of the section in view
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('.sidebar a.nl'));
+  var map = {};
+  links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+  if (!('IntersectionObserver' in window)) return;
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (e.isIntersecting && map[e.target.id]) {
+        links.forEach(function (a) { a.classList.remove('active'); });
+        map[e.target.id].classList.add('active');
+      }
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  Object.keys(map).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+})();
+</script>
+</body>
+</html>

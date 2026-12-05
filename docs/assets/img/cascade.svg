@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 230" font-family="'Source Sans 3', Carlito, Calibri, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Strict-feedback cascade of the vehicle model</title>
+  <desc id="d">Thrust tau drives the velocity dynamics, whose integral is the body velocity nu; nu drives the kinematics, whose integral is the pose eta. Backstepping Step 0 designs a desired velocity for the eta subsystem, and Step 1 designs tau for the nu subsystem.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#333"/>
+    </marker>
+    <style>
+      .b{fill:#fff;stroke-width:2}
+      .h{font-size:15px;font-weight:700;fill:#222}
+      .m{font-size:14px;font-style:italic;fill:#222}
+      .s{font-size:13px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.8;fill:none}
+    </style>
+  </defs>
+  <text class="m" x="30" y="86" text-anchor="middle" font-size="17">τ</text>
+  <path class="ln" d="M44 80H96" marker-end="url(#a)"/>
+  <rect class="b" x="98" y="40" width="300" height="80" rx="8" stroke="#ED7D31"/>
+  <text class="h" x="248" y="66" text-anchor="middle">Velocity dynamics</text>
+  <text class="m" x="248" y="94" text-anchor="middle">ν̇ = M⁻¹(τ − C(ν)ν − D(ν)ν − g(η))</text>
+  <path class="ln" d="M398 80H468" marker-end="url(#a)"/>
+  <text class="m" x="433" y="72" text-anchor="middle" font-size="16">ν</text>
+  <rect class="b" x="470" y="40" width="250" height="80" rx="8" stroke="#4472C4"/>
+  <text class="h" x="595" y="66" text-anchor="middle">Kinematics</text>
+  <text class="m" x="595" y="94" text-anchor="middle">η̇ = J(η) ν</text>
+  <path class="ln" d="M720 80H800" marker-end="url(#a)"/>
+  <text class="m" x="820" y="86" font-size="17">η</text>
+  <text class="s" x="840" y="86">(pose = output)</text>
+
+  <path d="M98 140H398" stroke="#ED7D31" stroke-width="5"/>
+  <text class="h" x="248" y="166" text-anchor="middle" fill="#ED7D31">Step 1 designs the real input τ</text>
+  <text class="s" x="248" y="186" text-anchor="middle">so that ν follows α and V decreases</text>
+  <path d="M470 140H720" stroke="#4472C4" stroke-width="5"/>
+  <text class="h" x="595" y="166" text-anchor="middle" fill="#4472C4">Step 0 treats ν as an input</text>
+  <text class="s" x="595" y="186" text-anchor="middle">and picks the virtual velocity α</text>
+  <text class="s" x="480" y="220" text-anchor="middle">Each subsystem is driven by the next state, which is what makes the model "strict-feedback" and lets backstepping design one step at a time.</text>
+</svg>

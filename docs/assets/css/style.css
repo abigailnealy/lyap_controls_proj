@@ -1,0 +1,111 @@
+/* Plain documentation layout: left sidebar, single text column. No build step. */
+:root {
+  --side-bg: #343131;
+  --side-head: #2980b9;
+  --side-text: #d9d9d9;
+  --text: #404040;
+  --heading: #333;
+  --link: #2980b9;
+  --link-visited: #9b59b6;
+  --line: #e1e4e5;
+  --code-bg: #f8f8f8;
+  --bg: #fcfcfc;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: #edf0f2;
+  color: var(--text);
+  font-family: Lato, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+}
+img { max-width: 100%; height: auto; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { font-family: "Roboto Slab", Georgia, serif; color: var(--heading); font-weight: 700; line-height: 1.25; }
+h1 { font-size: 175%; margin: 0 0 12px; }
+h2 { font-size: 150%; margin: 40px 0 14px; padding-top: 8px; }
+h3 { font-size: 125%; margin: 28px 0 10px; }
+h4 { font-size: 110%; margin: 20px 0 8px; }
+code { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; background: #fff; border: 1px solid var(--line); color: #e74c3c; padding: 0 4px; }
+pre { background: var(--code-bg); border: 1px solid var(--line); padding: 12px; overflow-x: auto; font-size: 13px; line-height: 1.45; }
+pre code { border: none; background: none; color: inherit; padding: 0; font-size: inherit; }
+pre .c { color: #408080; font-style: italic; }
+
+/* ---------- sidebar ---------- */
+.sidebar {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 280px;
+  background: var(--side-bg); color: var(--side-text);
+  overflow-y: auto; font-size: 14px; padding-bottom: 24px;
+}
+.sidebar .site-title {
+  display: block; background: var(--side-head); color: #fff;
+  font-weight: 700; font-size: 17px; line-height: 1.3;
+  padding: 16px 18px; text-align: center;
+}
+.sidebar .site-title:hover { text-decoration: none; }
+.sidebar .caption { color: #55a5d9; font-weight: 700; text-transform: uppercase; font-size: 13px; margin: 20px 18px 6px; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar li a { display: block; color: var(--side-text); padding: 5px 18px; }
+.sidebar li a:hover { background: #4e4a4a; text-decoration: none; }
+.sidebar li a.active { background: #fcfcfc; color: var(--text); font-weight: 700; }
+
+/* ---------- content ---------- */
+.content { margin-left: 280px; background: var(--bg); min-height: 100vh; max-width: 1000px; padding: 32px 48px 24px; }
+header { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.byline { color: #777; margin-top: 0; }
+main section { padding: 0; }
+.lede { font-size: 105%; }
+.wrap-text { max-width: 100%; }
+.eq-note { color: #666; font-size: 95%; }
+.todo { background: #fff3cd; padding: 2px 6px; }
+p.todo { padding: 8px 12px; border-left: 4px solid #f0b37e; }
+
+/* figures */
+figure.fig { margin: 18px 0 24px; }
+figure.fig img { display: block; border: 1px solid var(--line); }
+figure.fig figcaption { font-size: 14px; color: #666; margin-top: 6px; }
+.figlabel { font-weight: 700; color: var(--text); }
+
+/* equations */
+.eq { overflow-x: auto; margin: 10px 0; }
+
+/* notes (rendered like plain admonitions) */
+.callout { background: #e7f2fa; padding: 10px 14px; margin: 16px 0; }
+.callout h4 { margin: 0 0 6px; font-family: Lato, Arial, sans-serif; font-size: 100%; }
+.callout p:last-child, .callout ul:last-child, .callout ol:last-child { margin-bottom: 0; }
+
+/* former cards: just stacked blocks */
+.cards, .grid2 { display: block; }
+.card h4 { margin-top: 16px; }
+
+/* tables */
+.tbl { overflow-x: auto; margin: 12px 0 20px; }
+table { border-collapse: collapse; border: 1px solid var(--line); font-size: 14.5px; }
+th, td { border: 1px solid var(--line); padding: 6px 12px; text-align: left; vertical-align: top; }
+thead th { background: #f3f6f6; font-weight: 700; }
+tbody tr:nth-child(odd) td { background: #f3f6f6; }
+tbody tr:nth-child(even) td { background: #fff; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td.best { font-weight: 700; }
+caption { caption-side: bottom; text-align: left; font-size: 13.5px; color: #666; padding-top: 6px; }
+.c-bs, .c-pd, .c-pdbw { color: inherit; }
+
+/* definition lists */
+dl.gloss dt { font-weight: 700; margin-top: 8px; }
+dl.gloss dd { margin: 0 0 4px 24px; }
+
+/* setup steps */
+ol.setup > li { margin: 14px 0; }
+
+footer { border-top: 1px solid var(--line); margin-top: 40px; padding-top: 12px; font-size: 14px; color: #777; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+
+/* ---------- small screens: sidebar on top ---------- */
+@media (max-width: 900px) {
+  .sidebar { position: static; width: auto; padding-bottom: 8px; }
+  .content { margin-left: 0; padding: 20px 16px; }
+}
